@@ -62,10 +62,12 @@ A SystemVerilog implementation of the microarchitecture of a single **GPU Stream
 
 - `int_alu` $\times8$ - Performs arithmetic and logic operations, comparisons, branch conditions, and load/store address generation.
 
-- `fp32_fma` $\times8$ - Implements a 5-stage pipelined FP32 multiply-add (`src1 * src2 + src3`) on IEEE-754 single-precision values. It is a simplified, not strictly fused, FMA:
-    - The 48-bit product is truncated to a 24-bit mantissa before alignment and addition, so the result can differ from a true single-rounding FMA in the last bit(s)
+- `fp32_fma` $\times8$ - Implements a 5-stage pipelined FP32 multiply-add (`src1 * src2 + src3`) on simplified IEEE-754 single-precision values.
+    - The 48-bit product is truncated to a 24-bit mantissa before alignment and addition.
     - The final sum is rounded to nearest-even using guard/round/sticky bits
-    - Overflow saturates to infinity and underflow flushes to zero; NaN, infinity, and subnormal inputs are not handled
+    - Zero inputs are exact (`0 * b + c = c`); subnormal inputs are read as zero
+    - Overflow becomes infinity and underflow becomes zero
+    - NaN and infinity inputs are not handled
 
 - `writeback_arbiter` + `writeback_fifo` - Arbitrates between ALU, MUL, FMA, LSU, and special_register results to access the register bank while buffering unchosen, but valid, results
     - Each lane has one 16-entry FIFO per source (5 per lane)

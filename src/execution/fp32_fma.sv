@@ -38,12 +38,25 @@ module fp32_fma(
 
     assign mant1 = {1'b1, src1[22:0]};
     assign mant2 = {1'b1, src2[22:0]};
-    assign mant3 = {1'b1, src3[22:0]};
+
+    // Zero inputs (exponent 0; subnormals are read as zero)
+    // A zero product makes the result the addend
+    logic zero1, zero2, zero3, prod_zero;
+    logic [31:0] bypass_val;
+    assign zero1 = (exp1 == 8'd0);
+    assign zero2 = (exp2 == 8'd0);
+    assign zero3 = (exp3 == 8'd0);
+    assign prod_zero = zero1 || zero2;
+    assign bypass_val = zero3 ? {(sign1 ^ sign2) & sign3, 31'b0} : src3; // 0 + 0 is +0 unless both are -0
+
+    assign mant3 = zero3 ? 24'b0 : {1'b1, src3[22:0]};
 
     // Multiply src1 and src2
     logic [23:0] a_low_b_low, a_low_b_high, a_high_b_low, a_high_b_high;
-    logic [8:0] exp_partial;
+    logic signed [9:0] exp_partial; // signed and 10 bits: exp1 + exp2 - 127 ranges from -125 to 381
     logic sign_partial;
+    logic bypass_partial;
+    logic [31:0] bypass_val_partial;
 
     logic valid_partial;
     logic [9:0] reg_bank_addr_partial;
@@ -65,13 +78,15 @@ module fp32_fma(
             mant3_partial <= '0;
             exp3_partial <= '0;
             sign3_partial <= 1'b0;
+            bypass_partial <= 1'b0;
+            bypass_val_partial <= 32'b0;
         end else if (!buffer_full) begin
             a_low_b_low <= mant1[11:0] * mant2[11:0];
             a_low_b_high <= mant1[11:0] * mant2[23:12];
             a_high_b_low <= mant1[23:12] * mant2[11:0];
             a_high_b_high <= mant1[23:12] * mant2[23:12];
 
-            exp_partial <= exp1 + exp2 - 127;
+            exp_partial <= $signed({2'b0, exp1}) + $signed({2'b0, exp2}) - 10'sd127;
             sign_partial <= sign1 ^ sign2;
 
             valid_partial <= valid_in;
@@ -80,13 +95,17 @@ module fp32_fma(
             mant3_partial <= mant3;
             exp3_partial <= exp3;
             sign3_partial <= sign3;
+            bypass_partial <= prod_zero;
+            bypass_val_partial <= bypass_val;
         end
     end
 
     logic valid_mul_q;
     logic [47:0] mant_mul_q;
-    logic [8:0] exp_mul_q;
+    logic signed [9:0] exp_mul_q;
     logic sign_mul_q;
+    logic bypass_mul_q;
+    logic [31:0] bypass_val_mul_q;
     logic [9:0] reg_bank_addr_q;
     logic [23:0] mant3_q;
     logic [7:0] exp3_q;
@@ -96,8 +115,10 @@ module fp32_fma(
         if (reset) begin
             valid_mul_q <= 1'b0;
             mant_mul_q <= 48'b0;
-            exp_mul_q <= 9'b0;
+            exp_mul_q <= '0;
             sign_mul_q <= 1'b0;
+            bypass_mul_q <= 1'b0;
+            bypass_val_mul_q <= 32'b0;
             reg_bank_addr_q <= 10'b0;
             mant3_q <= 24'b0;
             exp3_q <= 8'b0;
@@ -115,6 +136,8 @@ module fp32_fma(
             mant3_q <= mant3_partial;
             exp3_q <= exp3_partial;
             sign3_q <= sign3_partial;
+            bypass_mul_q <= bypass_partial;
+            bypass_val_mul_q <= bypass_val_partial;
         end
     end
 
@@ -122,21 +145,22 @@ module fp32_fma(
     logic mant_mul_overflow;
     logic [22:0] mant_mul_norm_frac;
     logic [23:0] mant_mul_norm;
-    logic [8:0] exp_mul_norm;
+    logic signed [9:0] exp_mul_norm;
 
     assign mant_mul_overflow = mant_mul_q[47];  // 1 if product >= 2.0
     assign mant_mul_norm_frac = mant_mul_overflow ? mant_mul_q[46:24] : mant_mul_q[45:23];
     assign mant_mul_norm = {1'b1, mant_mul_norm_frac};  // always proper 1.xxx, 24 bits
-    assign exp_mul_norm = mant_mul_overflow ? (exp_mul_q + 9'd1) : exp_mul_q;
+    assign exp_mul_norm = mant_mul_overflow ? (exp_mul_q + 10'sd1) : exp_mul_q;
 
     // Alignment
     logic product_ge_addened;
-    logic signed [8:0] exp_diff, exp_aligned;
+    logic signed [9:0] exp_diff, exp_aligned;
     logic [23:0] mant3_aligned, mant_mul_aligned, shift_source;
     logic alignment_guard, alignment_round, alignment_sticky;
     
-    assign product_ge_addened = (exp_mul_norm >= {1'b0, exp3_q});
-    assign exp_diff = product_ge_addened ? (exp_mul_norm - exp3_q) : (exp3_q - exp_mul_norm);
+    assign product_ge_addened = (exp_mul_norm >= $signed({2'b0, exp3_q}));
+    assign exp_diff = product_ge_addened ? (exp_mul_norm - $signed({2'b0, exp3_q}))
+                                         : ($signed({2'b0, exp3_q}) - exp_mul_norm);
     assign shift_source = product_ge_addened ? mant3_q : mant_mul_norm;
 
     assign alignment_guard = (exp_diff >= 1 && exp_diff < 24)
@@ -157,14 +181,16 @@ module fp32_fma(
                            ? mant_mul_norm
                            : (exp_diff >= 24) ? 24'b0 : (mant_mul_norm >> exp_diff);
 
-    assign exp_aligned = product_ge_addened ? exp_mul_norm : {1'b0, exp3_q};
+    assign exp_aligned = product_ge_addened ? exp_mul_norm : $signed({2'b0, exp3_q});
 
     logic valid_aligned_q;
     logic sign_aligned_q;
     logic sign3_aligned_q;
     logic [23:0] mant3_aligned_q;
     logic [23:0] mant_mul_aligned_q;
-    logic [8:0] exp_aligned_q;
+    logic signed [9:0] exp_aligned_q;
+    logic bypass_aligned_q;
+    logic [31:0] bypass_val_aligned_q;
     logic alignment_guard_q;
     logic alignment_round_q;
     logic alignment_sticky_q;
@@ -177,7 +203,9 @@ module fp32_fma(
             sign_aligned_q <= 1'b0;
             mant3_aligned_q <= 24'b0;
             mant_mul_aligned_q <= 24'b0;
-            exp_aligned_q <= 9'b0;
+            exp_aligned_q <= '0;
+            bypass_aligned_q <= 1'b0;
+            bypass_val_aligned_q <= 32'b0;
             alignment_guard_q <= 1'b0;
             alignment_round_q <= 1'b0;
             alignment_sticky_q <= 1'b0;
@@ -193,6 +221,8 @@ module fp32_fma(
             alignment_round_q <= alignment_round;
             alignment_sticky_q <= alignment_sticky;
             reg_bank_addr_aligned_q <= reg_bank_addr_q;
+            bypass_aligned_q <= bypass_mul_q;
+            bypass_val_aligned_q <= bypass_val_mul_q;
         end
     end
 
@@ -215,8 +245,10 @@ module fp32_fma(
                          : (mul_ge_addend ? sign_aligned_q : sign3_aligned_q);
     
     logic [24:0] mant_add_q;
-    logic [8:0] exp_add_q;
+    logic signed [9:0] exp_add_q;
     logic sign_add_q, valid_add_q;
+    logic bypass_add_q;
+    logic [31:0] bypass_val_add_q;
     logic guard_add_q, round_add_q, sticky_add_q;
     logic [9:0] reg_bank_addr_add_q;
 
@@ -224,8 +256,10 @@ module fp32_fma(
         if (reset) begin
             valid_add_q <= 1'b0;
             mant_add_q <= 25'b0;
-            exp_add_q <= 9'b0;
+            exp_add_q <= '0;
             sign_add_q <= 1'b0;
+            bypass_add_q <= 1'b0;
+            bypass_val_add_q <= 32'b0;
             guard_add_q <= 1'b0;
             round_add_q <= 1'b0;
             sticky_add_q <= 1'b0;
@@ -239,6 +273,8 @@ module fp32_fma(
             round_add_q <= alignment_round_q;
             sticky_add_q <= alignment_sticky_q;
             reg_bank_addr_add_q <= reg_bank_addr_aligned_q;
+            bypass_add_q <= bypass_aligned_q;
+            bypass_val_add_q <= bypass_val_aligned_q;
         end
     end
 
@@ -278,7 +314,7 @@ module fp32_fma(
     // Noramlize results
     logic overflow, exp_overflow, exp_underflow;
     logic [23:0] result_norm, result_norm_final;
-    logic [8:0] result_exp_norm;
+    logic signed [9:0] result_exp_norm;
     logic [7:0] result_exp_final;
     logic [4:0] lz_count;
     logic is_true_zero;
@@ -294,11 +330,11 @@ module fp32_fma(
                          : is_true_zero ? 24'b0 : (mant_add_q[23:0] << lz_count);
 
     assign result_exp_norm = overflow
-                             ? (exp_add_q + 1) :
-                             is_true_zero ? 9'b0  : (exp_add_q - {4'b0, lz_count});
-    
-    assign exp_underflow = !overflow && ({4'b0, lz_count} >= exp_add_q); // negative (sign bit set on 9-bit) or exactly 0
-    assign exp_overflow  = overflow && (result_exp_norm > 9'd255);
+                             ? (exp_add_q + 10'sd1) :
+                             is_true_zero ? 10'sd0 : (exp_add_q - $signed({5'b0, lz_count}));
+
+    assign exp_underflow = !is_true_zero && (result_exp_norm <= 10'sd0);   // below the smallest normal: flush to zero
+    assign exp_overflow  = !is_true_zero && (result_exp_norm >= 10'sd255); // above the largest normal: infinity
 
     assign result_norm_final = (is_true_zero || exp_underflow) ? 24'b0
                                       : exp_overflow ? 24'b0  // infinity: mantissa forced 0
@@ -317,6 +353,8 @@ module fp32_fma(
     logic norm_guard_q, norm_round_q, norm_sticky_q;
     logic norm_exp_underflow_q, norm_exp_overflow_q;
     logic norm_is_true_zero_q;
+    logic norm_bypass_q;
+    logic [31:0] norm_bypass_val_q;
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -331,6 +369,8 @@ module fp32_fma(
             norm_exp_overflow_q <= 1'b0;
             norm_reg_bank_addr_q <= 10'b0;
             norm_is_true_zero_q <= 1'b0;
+            norm_bypass_q <= 1'b0;
+            norm_bypass_val_q <= 32'b0;
         end else if (!buffer_full) begin
             norm_mant_q <= result_norm_final;
             norm_exp_q <= result_exp_final;
@@ -343,6 +383,8 @@ module fp32_fma(
             norm_exp_overflow_q <= exp_overflow;
             norm_reg_bank_addr_q <= reg_bank_addr_add_q;
             norm_is_true_zero_q <= is_true_zero;
+            norm_bypass_q <= bypass_add_q;
+            norm_bypass_val_q <= bypass_val_add_q;
         end
     end
 
@@ -376,8 +418,8 @@ module fp32_fma(
     
     assign result_sign = norm_is_true_zero_q ? 1'b0 : norm_sign_q;
 
-    // Pack normalized results
-    assign result = {result_sign, result_exp, result_mant[22:0]};
+    // Pack normalized results (a zero product bypasses the datapath)
+    assign result = norm_bypass_q ? norm_bypass_val_q : {result_sign, result_exp, result_mant[22:0]};
 
     assign valid_out = norm_valid_q;
 
