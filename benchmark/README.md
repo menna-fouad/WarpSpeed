@@ -7,11 +7,11 @@ I've designed different kernels that measure how fast the WarpSpeed SM runs real
 | | |
 |---|---|
 | Device | Xilinx Artix-7 XC7A100T-1 (Nexys A7), Vivado 2025.2, post-route |
-| Clock | 100 MHz (WNS +0.014 ns, WHS +0.035 ns) |
+| Clock | 100 MHz (WNS +0.039 ns, WHS +0.021 ns) |
 | Peak throughput | 800 M thread-ops/s (8 lanes × 100 MHz) · 1.6 GFLOP/s FP32 (FMA = 2 FLOPs) |
-| SM area | 48,924 LUTs (77% of device) · 39,618 FFs (31%) · 24 BRAM36 (18%) · 56 DSP48 (23%) |
-| Whole design | 52,276 LUTs (82%), 99.9% of slices occupied |
-| Power (vectorless estimate, low confidence) | 1.383 W chip total: **SM 0.273 W**, MIG 0.891 W, MIG reference clock 0.107 W, static 0.110 W |
+| SM area | 53,096 LUTs (84% of device) · 40,425 FFs (32%) · 24 BRAM36 (18%) · 56 DSP48 (23%) |
+| Whole design | 56,441 LUTs (89%), 99.9% of slices occupied |
+| Power (vectorless estimate, low confidence) | 1.380 W chip total: **SM 0.270 W**, MIG 0.891 W, MIG reference clock 0.107 W, static 0.110 W |
 
 ## Method
 
@@ -164,26 +164,26 @@ Floating-point rate: matrix-vector reaches **125 MFLOP/s** (7.8% of the FP32 pea
 
 | Block | LUTs | % of SM LUTs | FFs | DSP | Power |
 |---|---|---|---|---|---|
-| Coalescing unit | 12,412 | 25% | 19,737 | | 0.049 W |
-| Recon stacks (8) | 11,479 | 23% | 6,224 | | 0.040 W |
-| Integer ALUs (8) | 4,840 | 10% | 893 | 24 | 0.013 W |
-| FMAs (8) | 4,538 | 9% | 2,061 | 32 | 0.032 W |
-| I$ | 3,437 | 7% | 1,667 | | 0.007 W |
-| Writeback arbiters (8) | 3,287 | 7% | 904 | | 0.023 W |
-| D$ | 3,150 | 6% | 2,700 | | 0.008 W |
-| LSU | 3,098 | 6% | 2,043 | | 0.005 W |
-| Register files (8) | – | – | – | 24 BRAM36 | 0.063 W |
-| Commit tracker, fetch, scheduler, other | ~2,700 | 6% | ~3,400 | | ~0.033 W |
+| Recon stacks (8) | 15,059 | 28% | 6,220 | | 0.048 W |
+| Coalescing unit | 12,466 | 23% | 19,740 | | 0.045 W |
+| FMAs (8) | 5,119 | 10% | 2,876 | 32 | 0.024 W |
+| Integer ALUs (8) | 4,826 | 9% | 893 | 24 | 0.011 W |
+| I$ | 3,441 | 6% | 1,667 | | 0.007 W |
+| Writeback arbiters (8) | 3,289 | 6% | 904 | | 0.019 W |
+| D$ | 3,151 | 6% | 2,700 | | 0.008 W |
+| LSU | 3,100 | 6% | 2,043 | | 0.005 W |
+| Register files (8) | – | – | – | 24 BRAM36 | 0.058 W |
+| Commit tracker, fetch, scheduler, other | ~2,650 | 5% | ~3,400 | | ~0.045 W |
 
 **Control costs more than compute.**
-- **Control** (coalescing unit + recon stacks): **49%** of the SM's LUTs and more than half its flip-flops.
+- **Control** (recon stacks + coalescing unit): **52%** of the SM's LUTs and more than half its flip-flops.
 - **Compute** (FMAs + integer ALUs): **19%** of the LUTs.
 
 Two blocks explain most of the control cost:
 - **Coalescing unit:** it buffers a full memory instruction for each of the 8 warps (32 addresses and 32 store values each, 16,384 flip-flops).
 - **Recon stacks:** each is 8 entries × 96 bits held in flip-flops, plus the multiplexers to read and write them.
 
-Most of the chip's power is the DDR2 interface: the MIG (including its I/O) and its reference clock account for 72% of the 1.383 W.
+Most of the chip's power is the DDR2 interface: the MIG (including its I/O) and its reference clock account for 72% of the 1.380 W.
 
 ## Limitations
 
@@ -193,7 +193,7 @@ Most of the chip's power is the DDR2 interface: the MIG (including its I/O) and 
 - **Issue overhead with few active sub-warps:** sub-warp 0 always issues (even if it has no active threads), and every instruction takes at least 2 cycles.
 - **The Other row is undiagnosed:** up to 20% of cycles in divergent kernels.
 - **The kernels are small** (300 to 40,000 cycles), so start-up and flush are a visible part of the short ones.
-- **The design is close to full:** 99.9% of slices are occupied and the timing slack is +0.014 ns.
+- **The design is close to full:** 99.9% of slices are occupied and the timing slack is +0.039 ns.
 - **Not validated against the real MIG IP or hardware:** absolute latency and bandwidth may differ. However, the blocking-D$ bottleneck does not depend on DDR timing.
 
 ## Running it
