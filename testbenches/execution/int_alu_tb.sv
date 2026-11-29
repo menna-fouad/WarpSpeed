@@ -259,49 +259,49 @@ module int_alu_tb;
         check_bit(is_store, 1'b1);
         check_bit(is_load, 1'b0);
 
-        // Branch: offset[15:8] = target_offset (8b signed), offset[7:0] = reconv_offset
-        $display("\nBRANCH target (positive target_offset = 8), recon offset passed through");
-        drive(BEQ, 32'd5, 32'd5, 32'h0000_1000, {8'sd8, 8'd20});
+        // Branch: offset[15:8] = target_offset (8b signed), offset[7:0] = reconv_offset, both in words
+        $display("\nBRANCH target (positive target_offset = 2 words = 8 bytes), recon offset passed through");
+        drive(BEQ, 32'd5, 32'd5, 32'h0000_1000, {8'sd2, 8'd20});
         check_result(result, 32'h0000_1008);
         check_bit(branch_taken, 1'b1);
         check_bit(is_branch, 1'b1);
         check_result(branch_pc_out, 32'h0000_1000);
         check_result(push2_pc_recon_offset, 8'd20);
 
-        $display("BRANCH target (negative target_offset = -4, sign-extended)");
-        drive(BEQ, 32'd5, 32'd5, 32'h0000_1000, {8'hFC, 8'd0});
+        $display("BRANCH target (negative target_offset = -1 word = -4 bytes, sign-extended)");
+        drive(BEQ, 32'd5, 32'd5, 32'h0000_1000, {8'hFF, 8'd0});
         check_result(result, 32'h0000_0FFC);
 
         $display("BEQ not taken");
-        drive(BEQ, 32'd5, 32'd6, 32'h0000_1000, {8'sd8, 8'd0});
+        drive(BEQ, 32'd5, 32'd6, 32'h0000_1000, {8'sd2, 8'd0});
         check_bit(branch_taken, 1'b0);
 
         $display("BNE taken (not equal)");
-        drive(BNE, 32'd5, 32'd6, 32'h0000_2000, {8'sd8, 8'd0});
+        drive(BNE, 32'd5, 32'd6, 32'h0000_2000, {8'sd2, 8'd0});
         check_bit(branch_taken, 1'b1);
         $display("BNE not taken (equal)");
-        drive(BNE, 32'd5, 32'd5, 32'h0000_2000, {8'sd8, 8'd0});
+        drive(BNE, 32'd5, 32'd5, 32'h0000_2000, {8'sd2, 8'd0});
         check_bit(branch_taken, 1'b0);
 
         $display("BLT taken (signed)");
-        drive(BLT, -32'sd3, 32'd1, 32'h0000_3000, {8'sd8, 8'd0});
+        drive(BLT, -32'sd3, 32'd1, 32'h0000_3000, {8'sd2, 8'd0});
         check_bit(branch_taken, 1'b1);
         $display("BLT not taken");
-        drive(BLT, 32'd10, 32'd1, 32'h0000_3000, {8'sd8, 8'd0});
+        drive(BLT, 32'd10, 32'd1, 32'h0000_3000, {8'sd2, 8'd0});
         check_bit(branch_taken, 1'b0);
 
         $display("BGE taken");
-        drive(BGE, 32'd10, 32'd1, 32'h0000_4000, {8'sd8, 8'd0});
+        drive(BGE, 32'd10, 32'd1, 32'h0000_4000, {8'sd2, 8'd0});
         check_bit(branch_taken, 1'b1);
         $display("BGE taken (equal)");
-        drive(BGE, 32'd10, 32'd10, 32'h0000_4000, {8'sd8, 8'd0});
+        drive(BGE, 32'd10, 32'd10, 32'h0000_4000, {8'sd2, 8'd0});
         check_bit(branch_taken, 1'b1);
         $display("BGE not taken");
-        drive(BGE, 32'd1, 32'd10, 32'h0000_4000, {8'sd8, 8'd0});
+        drive(BGE, 32'd1, 32'd10, 32'h0000_4000, {8'sd2, 8'd0});
         check_bit(branch_taken, 1'b0);
 
         $display("branch_taken clears on a non-branch instruction");
-        drive(BEQ, 32'd1, 32'd1, 32'h0000_4000, {8'sd8, 8'd0});
+        drive(BEQ, 32'd1, 32'd1, 32'h0000_4000, {8'sd2, 8'd0});
         check_bit(branch_taken, 1'b1);
         drive(ADD, 32'd1, 32'd1, 32'b0, 16'b0);
         check_bit(branch_taken, 1'b0);

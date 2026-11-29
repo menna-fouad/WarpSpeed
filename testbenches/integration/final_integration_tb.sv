@@ -157,13 +157,14 @@ module final_integration_tb;
     endfunction
 
     // Branch: opcode | src1 | src2 | target_offset | reconv_offset
+    // Offsets are passed in bytes and encoded as words (the hardware multiplies by 4)
     function automatic logic [31:0] encode_branch(
         input logic [5:0] opcode,
         input logic [4:0] src1, src2,
         input logic [7:0] target_offset,
         input logic [7:0] reconv_offset
     );
-        return {opcode, src1, src2, target_offset, reconv_offset};
+        return {opcode, src1, src2, 8'($signed(target_offset) >>> 2), 8'($signed(reconv_offset) >>> 2)};
     endfunction
 
     // Special: opcode | dst | unused

@@ -96,7 +96,7 @@ module int_alu (
                 endcase
 
                 BRANCH : begin
-                    result <= instr_pc + {{24{offset[15]}}, offset[15:8]};
+                    result <= instr_pc + {{22{offset[15]}}, offset[15:8], 2'b00};
                     case (opcode[2:0])
                         BEQ : branch_taken <= (src1 == src2);
                         BNE : branch_taken <= (src1 != src2);

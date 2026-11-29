@@ -66,7 +66,7 @@ module mask_split_unit #(
     end
 
     logic [31:0] recon_pc_next;
-    assign recon_pc_next = branch_pc + {{24{push2_pc_recon_offset[7]}}, push2_pc_recon_offset};
+    assign recon_pc_next = branch_pc + {{22{push2_pc_recon_offset[7]}}, push2_pc_recon_offset, 2'b00};
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -82,7 +82,7 @@ module mask_split_unit #(
 
             push2_skip_taken <= (pc_taken == recon_pc_next) || ~|mask_taken_next;
             // branch_pc + 4 == branch_pc + offset only when the offset is 4
-            push2_skip_not_taken <= (push2_pc_recon_offset == 8'd4) || ~|mask_not_taken_next;
+            push2_skip_not_taken <= (push2_pc_recon_offset == 8'd1) || ~|mask_not_taken_next;
         end
     end
 
