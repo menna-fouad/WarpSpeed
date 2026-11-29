@@ -135,6 +135,7 @@ module l1_cache_tb;
     localparam int WORDS = 16384;
 
     logic clk, reset;
+    logic kernel_start = 1'b0;
 
     logic req_valid, req_ready, req_write;
     logic [31:0] req_addr;
@@ -157,6 +158,7 @@ module l1_cache_tb;
     l1_cache #(.ID_W(ID_W), .MEM_W(MEM_W)) dut (
         .clk(clk),
         .reset(reset),
+        .kernel_start(kernel_start),
         .req_valid(req_valid),
         .req_ready(req_ready),
         .req_addr(req_addr),
@@ -389,6 +391,16 @@ module l1_cache_tb;
         f0 = memory.n_reads;
         load(A(0, 9, 1)); load(A(2, 10, 1));
         check_eq(memory.n_reads - f0, 0, "after flush: lines still valid");
+
+        // 8b. kernel_start invalidates every line: a resident line misses and is fetched again
+        @(negedge clk); kernel_start = 1'b1;
+        @(negedge clk); kernel_start = 1'b0;
+        f0 = memory.n_reads;
+        load(A(0, 9, 1));
+        check_eq(memory.n_reads - f0, 1, "after kernel_start: resident line misses");
+        f0 = memory.n_reads;
+        load(A(0, 9, 1));
+        check_eq(memory.n_reads - f0, 0, "after kernel_start: refilled line hits");
         do_reset();
 
         // 9. random: 32 lines (8 tags x 4 sets) competing for 16 slots, so

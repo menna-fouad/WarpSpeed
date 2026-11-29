@@ -4,8 +4,9 @@ module l1_cache #(
     parameter int ID_W  = 1,
     parameter int MEM_W = 128   // memory-side beat width: 32, 64, 128, 256 or 512
 ) (
-    input  logic               clk,
-    input  logic               reset,
+    input logic clk,
+    input logic reset,
+    input logic kernel_start,
 
     // client interface (coalescing unit for data, fetch stage for instructions)
     input logic req_valid,
@@ -203,11 +204,12 @@ module l1_cache #(
             flushing <= 1'b0;
             beat <= '0;
             f_idx <= '0;
-        for (int s = 0; s < 16; s++) begin
-            valid[s] <= '0;
-            dirty[s] <= '0;
-            plru[s] <= '0;
-        end
+            
+            for (int s = 0; s < 16; s++) begin
+                valid[s] <= '0;
+                dirty[s] <= '0;
+                plru[s] <= '0;
+            end
         end else begin
             case (state)
                 IDLE: begin
@@ -315,6 +317,14 @@ module l1_cache #(
 
             default: state <= IDLE;
             endcase
+
+            if (kernel_start) begin
+                for (int s = 0; s < 16; s++) begin
+                    valid[s] <= '0;
+                    dirty[s] <= '0;
+                    plru[s] <= '0;
+                end
+            end
         end
     end
 endmodule

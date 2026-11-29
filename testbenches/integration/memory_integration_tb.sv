@@ -15,6 +15,7 @@ module memory_integration_tb;
     l1_icache icache (
         .clk(sm_clk),
         .reset(sm_reset),
+        .kernel_start(1'b0),
         .req_valid(icache_req_valid),
         .req_ready(icache_req_ready),
         .req_addr(icache_req_addr),
@@ -46,6 +47,7 @@ module memory_integration_tb;
     l1_cache dcache (
         .clk(sm_clk),
         .reset(sm_reset),
+        .kernel_start(1'b0),
         .req_valid(dcache_req_valid),
         .req_ready(dcache_req_ready),
         .req_addr(dcache_req_addr),

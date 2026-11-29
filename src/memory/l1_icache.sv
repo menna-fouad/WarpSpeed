@@ -6,6 +6,7 @@ module l1_icache # (
 ) (
     input logic clk,
     input logic reset,
+    input logic kernel_start,
 
     // client interface (coalescing unit for data, fetch stage for instructions)
     input logic req_valid,
