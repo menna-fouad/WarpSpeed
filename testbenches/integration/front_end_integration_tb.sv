@@ -71,9 +71,7 @@ module front_end_integration_tb;
         end
     endtask
 
-    // ------------------------------------------------------------------
-    // Instruction encodings (same as final_integration_tb)
-    // ------------------------------------------------------------------
+    // Instruction encodings
     localparam logic [5:0] OP_ADD = 6'b000001, OP_ADDI = 6'b001001, OP_FMA = 6'b010000;
     localparam logic [5:0] OP_BEQ = 6'b011000, OP_BNE = 6'b011001;
     localparam logic [5:0] OP_MOV_TID = 6'b100001;
@@ -109,6 +107,10 @@ module front_end_integration_tb;
 
     logic fetch_valid, sub_warp_valid, have_ready;
     logic [1:0] sub_warp_cycle;
+    logic sub_warp_last;
+
+    logic [2:0] ws_curr_warp, ws_next_warp;
+    logic [7:0][31:0] top_mask_arr, top_pc_arr, top_recon_pc_arr;
 
     sub_warp_counter u_swc (
         .clk(clk),
@@ -116,15 +118,16 @@ module front_end_integration_tb;
         .fetch_valid(fetch_valid),
         .buffer_full(tb_buffer_full),
         .have_ready(have_ready),
+        .next_mask(top_mask_arr[ws_next_warp]),
         .sub_warp_cycle(sub_warp_cycle),
-        .sub_warp_valid(sub_warp_valid)
+        .sub_warp_valid(sub_warp_valid),
+        .sub_warp_last(sub_warp_last)
     );
 
     logic consume, fetch_allowed;
     logic dec_done_detect;
     logic [7:0] commit_done;
     logic [7:0] recon_push2_done_arr;
-    logic [2:0] ws_curr_warp, ws_next_warp;
     logic ws_issue_valid, warps_done, kernel_done, flush_done;
 
     assign consume = ws_issue_valid && ~|sub_warp_cycle && sub_warp_valid && !tb_buffer_full;
@@ -152,7 +155,6 @@ module front_end_integration_tb;
         .kernel_done(kernel_done)
     );
 
-    logic [7:0][31:0] top_mask_arr, top_pc_arr, top_recon_pc_arr;
     logic [7:0] push2_valid;
     logic [31:0] push2_mask_taken, push2_mask_not_taken;
     logic [31:0] push2_pc_taken, push2_pc_fallthrough, push2_recon_pc;
@@ -264,7 +266,7 @@ module front_end_integration_tb;
         .src3_addr(il_src3_addr)
     );
 
-    logic dec_sub_warp_valid;
+    logic dec_sub_warp_valid, dec_sub_warp_last;
     logic [1:0] dec_sub_warp_cycle;
     logic [5:0] dec_opcode;
     logic [7:0] dec_alu_valid, dec_fma_valid, dec_special_reg_valid;
@@ -277,12 +279,14 @@ module front_end_integration_tb;
         .reset(reset),
         .buffer_full(tb_buffer_full),
         .sub_warp_valid(sub_warp_valid),
+        .sub_warp_last(sub_warp_last),
         .sub_warp_cycle(sub_warp_cycle),
         .curr_warp(ws_curr_warp),
         .active_mask(il_active_mask),
         .instr(il_instr),
         .instr_pc(il_instr_pc),
         .sub_warp_valid_q(dec_sub_warp_valid),
+        .sub_warp_last_q(dec_sub_warp_last),
         .sub_warp_cycle_q(dec_sub_warp_cycle),
         .opcode_q(dec_opcode),
         .done_detect(dec_done_detect),
@@ -346,7 +350,7 @@ module front_end_integration_tb;
             commit_done <= '0;
             push2_valid <= '0;
 
-            if (dec_accept && dec_sub_warp_cycle == 2'd3 && !dec_is_done) begin
+            if (dec_accept && dec_sub_warp_last && !dec_is_done) begin
                 if (dec_is_branch) begin
                     logic [31:0] plan;
                     plan = taken_plan.exists(dec_instr_pc) ? taken_plan[dec_instr_pc] : 32'hFFFF_FFFF;
@@ -408,21 +412,31 @@ module front_end_integration_tb;
 
     trace_t trace [$];
     trace_t cur;
+    // Empty sub-warps are skipped, so an instruction decodes sub-warp 0 and then increasing
+    // sub-warps, ending at sub_warp_last. Skipped sub-warps leave their mask byte at 0.
     logic [31:0] mask_acc;
-    logic [1:0] exp_sub_warp;
+    logic in_instr;
+    logic [1:0] prev_sub_warp;
     int sub_warp_order_errors = 0;
 
     always @(posedge clk) begin
         if (reset) begin
-            exp_sub_warp = 2'd0;
+            in_instr = 1'b0;
+            prev_sub_warp = 2'd0;
             mask_acc = '0;
         end else if (dec_accept) begin
-            if (dec_sub_warp_cycle != exp_sub_warp) sub_warp_order_errors++;
-            exp_sub_warp = dec_sub_warp_cycle + 2'd1;
-            if (dec_sub_warp_cycle == 2'd0)
+            if (dec_sub_warp_cycle == 2'd0) begin
+                if (in_instr) sub_warp_order_errors++; // previous instruction never ended
+                in_instr = 1'b1;
+                mask_acc = '0;
                 cur = '{dec_dest_addr[9:7], dec_instr_pc, 32'b0, dec_dest_addr[4:0], dec_opcode};
+            end else if (!in_instr || dec_sub_warp_cycle <= prev_sub_warp) begin
+                sub_warp_order_errors++;
+            end
+            prev_sub_warp = dec_sub_warp_cycle;
             mask_acc[dec_sub_warp_cycle*8 +: 8] = dec_alu_valid | dec_fma_valid | dec_special_reg_valid;
-            if (dec_sub_warp_cycle == 2'd3) begin
+            if (dec_sub_warp_last) begin
+                in_instr = 1'b0;
                 cur.mask = mask_acc;
                 trace.push_back(cur);
                 mask_acc = '0;
@@ -430,9 +444,7 @@ module front_end_integration_tb;
         end
     end
 
-    // ------------------------------------------------------------------
     // Helpers
-    // ------------------------------------------------------------------
     task automatic tick(input int n = 1);
         repeat (n) begin
             @(posedge clk);
@@ -482,7 +494,7 @@ module front_end_integration_tb;
             n++;
         end
         check(kernel_done, $sformatf("%s: kernel_done within %0d cycles", name, max_cycles));
-        check(sub_warp_order_errors == 0, $sformatf("%s: sub-warps always decoded in order 0,1,2,3", name));
+        check(sub_warp_order_errors == 0, $sformatf("%s: sub-warps decoded from 0 in increasing order", name));
     endtask
 
     // Compare the decoded instruction stream of one warp against the expected (pc, mask) list

@@ -4,7 +4,7 @@ module memory_coalescing_unit_tb;
 
     logic [7:0][31:0] addr, src2;
     logic [7:0] valid;
-    logic is_load, is_store, sub_warp_valid;
+    logic is_load, is_store, sub_warp_valid, sub_warp_last;
     logic [1:0] sub_warp_cycle;
     logic [9:0] reg_bank_addr;
 
@@ -46,6 +46,7 @@ module memory_coalescing_unit_tb;
         reg_bank_addr = {warp, 2'b00, dst};
         sub_warp_cycle = cycle;
         sub_warp_valid = 1'b1;
+        sub_warp_last = (cycle == 2'd3); // these tests always send all four sub-warps
         is_load  = load;
         is_store = store;
         valid = lane_valid;
@@ -55,6 +56,7 @@ module memory_coalescing_unit_tb;
         tick();
 
         sub_warp_valid = 1'b0;
+        sub_warp_last = 1'b0;
         is_load  = 1'b0;
         is_store = 1'b0;
         valid = '0;
@@ -86,7 +88,7 @@ module memory_coalescing_unit_tb;
 
         is_load = 1'b0;
         is_store = 1'b0;
-        sub_warp_valid = 1'b0;
+        sub_warp_valid = 1'b0; sub_warp_last = 1'b0;
         sub_warp_cycle = 2'd0;
         reg_bank_addr = '0;
 

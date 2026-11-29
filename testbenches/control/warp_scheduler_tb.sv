@@ -30,8 +30,10 @@ module warp_scheduler_tb;
         .fetch_valid(fetch_valid),
         .buffer_full(buffer_full),
         .have_ready(have_ready),
+        .next_mask(32'hFFFF_FFFF), // all threads active: every instruction uses all 4 sub-warps
         .sub_warp_cycle(sub_warp_cycle),
-        .sub_warp_valid(sub_warp_valid)
+        .sub_warp_valid(sub_warp_valid),
+        .sub_warp_last()
     );
 
     warp_scheduler #(.NUM_WARPS(NUM_WARPS)) dut (

@@ -4,10 +4,14 @@ module sub_warp_counter_tb;
     logic fetch_valid;
     logic buffer_full;
     logic have_ready;
+    logic [31:0] next_mask;
     logic [1:0] sub_warp_cycle;
     logic sub_warp_valid;
+    logic sub_warp_last;
 
     int errors = 0;
+
+    localparam logic [31:0] ALL = 32'hFFFF_FFFF;
 
     sub_warp_counter DUT (
         .clk(clk),
@@ -15,17 +19,19 @@ module sub_warp_counter_tb;
         .fetch_valid(fetch_valid),
         .buffer_full(buffer_full),
         .have_ready(have_ready),
+        .next_mask(next_mask),
         .sub_warp_cycle(sub_warp_cycle),
-        .sub_warp_valid(sub_warp_valid)
+        .sub_warp_valid(sub_warp_valid),
+        .sub_warp_last(sub_warp_last)
     );
 
     always #5 clk = ~clk;
 
-    task automatic check(input string msg, input logic [1:0] exp_cycle, input logic exp_valid);
-        $display("%s: cycle = %0d valid = %0b", msg, sub_warp_cycle, sub_warp_valid);
-        if (sub_warp_cycle !== exp_cycle || sub_warp_valid !== exp_valid) begin
+    task automatic check(input string msg, input logic [1:0] exp_cycle, input logic exp_valid, input logic exp_last);
+        $display("%s: cycle = %0d valid = %0b last = %0b", msg, sub_warp_cycle, sub_warp_valid, sub_warp_last);
+        if (sub_warp_cycle !== exp_cycle || sub_warp_valid !== exp_valid || sub_warp_last !== exp_last) begin
             errors++;
-            $display("FAIL | expected cycle = %0d valid = %0b", exp_cycle, exp_valid);
+            $display("FAIL | expected cycle = %0d valid = %0b last = %0b", exp_cycle, exp_valid, exp_last);
         end
     endtask
 
@@ -47,102 +53,120 @@ module sub_warp_counter_tb;
         fetch_valid = 0;
         have_ready = 0;
         buffer_full = 0;
+        next_mask = ALL;
 
-        // reset state: sub_warp_cycle is 3 and waiting for an instruction
+        // Reset: waiting on sub-warp 3 for an instruction
         tick(); tick();
-        check("post-reset", 2'd3, 1'b0);
+        check("post-reset", 2'd3, 1'b0, 1'b1);
         reset = 0;
 
-        // waits at 3 until there is both a valid fetch and a ready warp
+        // Waits until there is both a valid fetch and a ready warp
         drive(0, 1, 0); tick();
-        check("hold at 3, fetch_valid = 0", 2'd3, 1'b0);
+        check("hold, fetch_valid = 0", 2'd3, 1'b0, 1'b1);
         drive(1, 0, 0); tick();
-        check("hold at 3, have_ready = 0", 2'd3, 1'b0);
+        check("hold, have_ready = 0", 2'd3, 1'b0, 1'b1);
 
         drive(1, 1, 0); tick();
-        check("fetch_valid and have_ready => cycle 0", 2'd0, 1'b1);
+        check("fetch_valid and have_ready => sub-warp 0", 2'd0, 1'b1, 1'b0);
         drive(0, 0, 0);
 
-        // counts 0 -> 3 freely, regardless of fetch_valid/have_ready
-        tick(); check("cycle 1", 2'd1, 1'b1);
-        tick(); check("cycle 2", 2'd2, 1'b1);
-        tick(); check("cycle 3", 2'd3, 1'b1);
+        // All four sub-warps active: 0 -> 3, regardless of fetch_valid/have_ready
+        tick(); check("sub-warp 1", 2'd1, 1'b1, 1'b0);
+        tick(); check("sub-warp 2", 2'd2, 1'b1, 1'b0);
+        tick(); check("sub-warp 3 is last", 2'd3, 1'b1, 1'b1);
 
-        // after sub-warp 3 executes, the counter spends one cycle waiting at 3
-        // even if the next instruction is already available
+        // Back-to-back: the next instruction starts straight after the last sub-warp
         drive(1, 1, 0); tick();
-        check("one waiting cycle after sub-warp 3, even with next fetch ready", 2'd3, 1'b0);
-        tick();
-        check("next instruction starts", 2'd0, 1'b1);
+        check("next instruction starts with no dead cycle", 2'd0, 1'b1, 1'b0);
+        drive(0, 0, 0);
+        tick(); check("sub-warp 1", 2'd1, 1'b1, 1'b0);
+        tick(); check("sub-warp 2", 2'd2, 1'b1, 1'b0);
+        tick(); check("sub-warp 3", 2'd3, 1'b1, 1'b1);
 
-        tick(); check("cycle 1", 2'd1, 1'b1);
-        tick(); check("cycle 2", 2'd2, 1'b1);
-        drive(0, 0, 0); tick();
-        check("cycle 3", 2'd3, 1'b1);
-
-        for (int k = 0; k < 4; k++) begin
+        for (int k = 0; k < 3; k++) begin
             tick();
-            check("hold at 3 while nothing is ready", 2'd3, 1'b0);
+            check("waiting while nothing is ready", 2'd3, 1'b0, 1'b1);
         end
 
+        // Empty sub-warps are skipped; sub-warp 0 always issues
+        next_mask = 32'h00FF_0000; // only sub-warp 2 active
         drive(1, 1, 0); tick();
-        check("instruction finally available => cycle 0", 2'd0, 1'b1);
+        check("only sw2 active: sub-warp 0 still issues", 2'd0, 1'b1, 1'b0);
         drive(0, 0, 0);
+        tick(); check("skips sub-warp 1, sub-warp 2 is last", 2'd2, 1'b1, 1'b1);
+        tick(); check("waits on sub-warp 2", 2'd2, 1'b0, 1'b1);
 
-        // buffer_full mid-span: freeze at cycle 1, invalid, resume at 2
-        tick();
-        check("cycle 1 before buffer_full", 2'd1, 1'b1);
+        next_mask = 32'h0000_00FF; // only sub-warp 0 active
+        drive(1, 1, 0); tick();
+        check("only sw0 active: sub-warp 0", 2'd0, 1'b1, 1'b0);
+        drive(0, 0, 0);
+        tick(); check("minimum of 2 issue cycles: sub-warp 1 is last", 2'd1, 1'b1, 1'b1);
+        tick(); check("waits on sub-warp 1", 2'd1, 1'b0, 1'b1);
+
+        next_mask = 32'hFF00_FF00; // sub-warps 1 and 3 active
+        drive(1, 1, 0); tick();
+        check("sw1 and sw3 active: sub-warp 0", 2'd0, 1'b1, 1'b0);
+        drive(0, 0, 0);
+        tick(); check("sub-warp 1", 2'd1, 1'b1, 1'b0);
+        tick(); check("skips sub-warp 2, sub-warp 3 is last", 2'd3, 1'b1, 1'b1);
+        tick(); check("waits on sub-warp 3", 2'd3, 1'b0, 1'b1);
+
+        // buffer_full mid-instruction: freeze at sub-warp 1, invalid, then resume at 2
+        next_mask = ALL;
+        drive(1, 1, 0); tick();
+        check("sub-warp 0", 2'd0, 1'b1, 1'b0);
+        drive(0, 0, 0); tick();
+        check("sub-warp 1 before buffer_full", 2'd1, 1'b1, 1'b0);
         drive(0, 0, 1);
         #1;
-        check("buffer_full makes the current sub-warp invalid immediately", 2'd1, 1'b0);
+        check("buffer_full makes the current sub-warp invalid immediately", 2'd1, 1'b0, 1'b0);
         for (int k = 0; k < 4; k++) begin
             tick();
-            check("held at cycle 1 (buffer_full)", 2'd1, 1'b0);
+            check("held at sub-warp 1 (buffer_full)", 2'd1, 1'b0, 1'b0);
         end
         drive(0, 0, 0);
         #1;
-        check("buffer_full clears, cycle 1 valid again", 2'd1, 1'b1);
+        check("buffer_full clears, sub-warp 1 valid again", 2'd1, 1'b1, 1'b0);
         tick();
-        check("resumes to cycle 2 (not restarted)", 2'd2, 1'b1);
+        check("resumes at sub-warp 2 (not restarted)", 2'd2, 1'b1, 1'b0);
         tick();
-        check("cycle 3", 2'd3, 1'b1);
+        check("sub-warp 3", 2'd3, 1'b1, 1'b1);
 
-        // buffer_full while sub-warp 3 is executing: sub-warp 3 is held, not dropped
+        // buffer_full on the last sub-warp
         drive(1, 1, 1);
         tick();
-        check("buffer_full at sub-warp 3 holds it", 2'd3, 1'b0);
+        check("buffer_full at sub-warp 3 holds it", 2'd3, 1'b0, 1'b1);
         tick();
-        check("still held", 2'd3, 1'b0);
+        check("still held", 2'd3, 1'b0, 1'b1);
         drive(1, 1, 0);
         #1;
-        check("buffer_full clears, sub-warp 3 valid again", 2'd3, 1'b1);
+        check("buffer_full clears, sub-warp 3 valid again", 2'd3, 1'b1, 1'b1);
         tick();
-        check("then the waiting cycle", 2'd3, 1'b0);
-        tick();
-        check("next instruction starts", 2'd0, 1'b1);
+        check("next instruction starts", 2'd0, 1'b1, 1'b0);
 
-        // buffer_full while waiting at 3 blocks the restart even if an instruction is ready
+        // buffer_full while waiting blocks the restart even if an instruction is ready
+        drive(0, 0, 0);
         tick(); tick(); tick(); tick();
-        check("waiting at 3", 2'd3, 1'b0);
+        check("waiting on sub-warp 3", 2'd3, 1'b0, 1'b1);
         drive(1, 1, 1);
         tick();
-        check("buffer_full blocks the 3 -> 0 restart", 2'd3, 1'b0);
+        check("buffer_full blocks the restart", 2'd3, 1'b0, 1'b1);
         tick();
-        check("still blocked", 2'd3, 1'b0);
+        check("still blocked", 2'd3, 1'b0, 1'b1);
         drive(1, 1, 0);
         tick();
-        check("buffer_full clears => cycle 0", 2'd0, 1'b1);
+        check("buffer_full clears => sub-warp 0", 2'd0, 1'b1, 1'b0);
 
-        // mid-span reset
+        // Mid-instruction reset
         drive(0, 0, 0);
         tick();
-        check("cycle 1", 2'd1, 1'b1);
+        check("sub-warp 1", 2'd1, 1'b1, 1'b0);
         reset = 1;
         tick();
-        check("mid-span reset back to waiting at 3", 2'd3, 1'b0);
+        check("mid-instruction reset back to waiting", 2'd3, 1'b0, 1'b1);
         reset = 0;
         tick();
-        check("stays waiting after reset", 2'd3, 1'b0);
+        check("stays waiting after reset", 2'd3, 1'b0, 1'b1);
 
         if (errors == 0) $display("ALL TESTS PASSED");
         else $fatal(1, "%0d TEST(S) FAILED", errors);
