@@ -18,7 +18,7 @@ module decode_stage (
     output logic sub_warp_last_q,
     output logic [1:0] sub_warp_cycle_q,
     
-    output logic [5:0] opcode_q,
+    (* max_fanout = 32 *) output logic [5:0] opcode_q,
     output logic done_detect,
 
     output logic [7:0] alu_valid_q,

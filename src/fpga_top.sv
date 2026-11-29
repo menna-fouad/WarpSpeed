@@ -29,13 +29,14 @@ module fpga_top(
     output [1:0] ddr2_dm,
     output [0:0] ddr2_odt
 );
+    logic sm_reset;
     logic reset_clean;
     logic kernel_launch_clean;
     logic kernel_launch_prev;
     logic kernel_launch;
     logic mig_sys_rst_n;
 
-    assign mig_sys_rst_n = ~reset_clean & ref_locked;
+    assign mig_sys_rst_n = ~sm_reset & ref_locked;
 
     logic clk_200mhz;
     logic ref_locked;
@@ -78,12 +79,25 @@ module fpga_top(
         .clean_out(kernel_launch_clean)
     );
 
+    // Power-on reset
+    logic [3:0] por_count = 4'd0;
+    logic por_done = 1'b0;
+
     always_ff @(posedge clk_100mhz_buf) begin
-        if (reset_clean) kernel_launch_prev <= 1'b0;
+        if (!por_done) begin
+            por_count <= por_count + 4'd1;
+            if (&por_count) por_done <= 1'b1;
+        end
+
+        sm_reset <= !por_done || reset_clean;
+    end
+
+    always_ff @(posedge clk_100mhz_buf) begin
+        if (sm_reset) kernel_launch_prev <= 1'b0;
         else kernel_launch_prev <= kernel_launch_clean;
     end
 
-    assign kernel_launch = kernel_launch_clean && !kernel_launch_prev && !reset_clean;
+    assign kernel_launch = kernel_launch_clean && !kernel_launch_prev && !sm_reset;
 
     logic [3:0] warp_sync1, warp_sync2;
 
@@ -95,13 +109,13 @@ module fpga_top(
     clk_ref_gen u_clk_ref_gen (
         .clk_in1(clk_100mhz_buf),
         .clk_out1(clk_200mhz),
-        .reset(reset_clean),
+        .reset(sm_reset),
         .locked(ref_locked)
     );
 
     sm_top u_sm_top (
         .sm_clk(clk_100mhz_buf),
-        .sm_reset(reset_clean),
+        .sm_reset(sm_reset),
         .mem_ui_clk(mem_ui_clk),
         .mem_ui_reset(mem_ui_reset),
         .kernel_start(kernel_launch),
