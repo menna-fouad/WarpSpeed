@@ -52,13 +52,18 @@ module recon_stack # (
     assign next_free_plus1 = next_free + 1;
 
     // Skip pushing a branch whose PC already equals the reconvergence point
-    // That branch has an empty body and would pop again immediately anyway
-    // (compares done and registered in mask_split_unit)
 
     assign skip_taken = push2_skip_taken;
     assign skip_not_taken = push2_skip_not_taken;
     assign push_count = (!skip_taken && !skip_not_taken) ? 2'd2 :
                         (skip_taken != skip_not_taken)   ? 2'd1 : 2'd0;
+
+    logic same_recon;
+    assign same_recon = (push2_recon_pc == recon_pcs[top_valid]);
+
+    // Overflow if the branch's new entries don't fit
+    logic overflow;
+    assign overflow = push2_valid && (int'(next_free) + int'(push_count) > DEPTH);
 
     always_ff @(posedge clk) begin
         if (reset) next_free <= 'b0;
@@ -68,22 +73,33 @@ module recon_stack # (
                 pcs[0] <= init_pc;
                 recon_pcs[0] <= init_recon_pc;
                 next_free <= 'b1;
-            end else if (push2_valid && !stack_full) begin
+            end else if (push2_valid && !overflow) begin
                 pcs[top_valid] <= push2_recon_pc;
                 case (push_count)
                     2'd2: begin
-                        masks[next_free] <= push2_mask_not_taken;
-                        pcs[next_free] <= push2_pc_fallthrough;
-                        recon_pcs[next_free] <= push2_recon_pc;
+                        if (same_recon) begin
+                            masks[top_valid] <= push2_mask_not_taken;
+                            pcs[top_valid] <= push2_pc_fallthrough;
 
-                        masks[next_free_plus1] <= push2_mask_taken;
-                        pcs[next_free_plus1] <= push2_pc_taken;
-                        recon_pcs[next_free_plus1] <= push2_recon_pc;
+                            masks[next_free] <= push2_mask_taken;
+                            pcs[next_free] <= push2_pc_taken;
+                            recon_pcs[next_free] <= push2_recon_pc;
 
-                        next_free <= next_free + 2;
+                            next_free <= next_free + 1;
+                        end else begin
+                            masks[next_free] <= push2_mask_not_taken;
+                            pcs[next_free] <= push2_pc_fallthrough;
+                            recon_pcs[next_free] <= push2_recon_pc;
+
+                            masks[next_free_plus1] <= push2_mask_taken;
+                            pcs[next_free_plus1] <= push2_pc_taken;
+                            recon_pcs[next_free_plus1] <= push2_recon_pc;
+
+                            next_free <= next_free + 2;
+                        end
                     end
                     2'd1: begin
-                        if (push2_recon_pc == recon_pcs[top_valid]) begin
+                        if (same_recon) begin
                             if (skip_not_taken) begin
                                 masks[next_free-1] <= push2_mask_taken;
                                 pcs[next_free-1] <= push2_pc_taken;
@@ -107,7 +123,7 @@ module recon_stack # (
                         end
                     end
                     2'd0: begin
-                        if (push2_recon_pc == recon_pcs[top_valid])
+                        if (same_recon)
                             next_free <= next_free - 1'b1;
                     end
                     default: ; // unreachable
@@ -127,14 +143,19 @@ module recon_stack # (
     assign top_recon_pc = recon_pcs[top_valid];
 
     assign stack_empty = ~|next_free; // (next_free == 0)
-    assign stack_full = (next_free >= DEPTH - 1);
-    assign push2_done = push2_valid && !stack_full;
+    assign stack_full = (next_free >= DEPTH - 1); // a two-sided push would no longer fit
+    assign push2_done = push2_valid && !overflow;
 
     `ifndef SYNTHESIS
     always_ff @(posedge clk) begin
         if (!reset) begin
             assert($onehot0({init_push, push2_valid, pop_valid}))
                 else $error("recon_stack: conflicting push/pop in same cycle");
+
+            // Overflow can't be recovered: the warp never gets push2_done and hangs
+            assert(!overflow)
+                else $error("recon_stack: overflow, branch pushes %0d entries but next_free = %0d of %0d",
+                            push_count, next_free, DEPTH);
         end
     end
     `endif

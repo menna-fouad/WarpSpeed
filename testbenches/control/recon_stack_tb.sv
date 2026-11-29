@@ -229,10 +229,28 @@ module recon_stack_tb;
         check_top(32'h0000_0001, 32'h0000_702C, 32'h0000_7EE0);
 
         $display("push2 while full is rejected and the stack is unchanged");
+        // Deliberate overflow: silence the DUT's overflow assertion for this one push
+        $assertoff(0, DUT);
         push(32'hAAAA_AAAA, 32'h5555_5555, 32'hDEAD_0004, 32'hDEAD_0008, 32'hDEAD_0010, 1'b0);
+        $asserton(0, DUT);
         check_flags(1'b0, 1'b1);
         check_depth(7);
         check_top(32'h0000_0001, 32'h0000_702C, 32'h0000_7EE0);
+
+        // 11b. Overflow is exact: a branch is rejected only if it needs more slots than are free
+        $display("\nuniform branch (needs no slot) still goes through with 7 entries");
+        push(32'h0000_0001, 32'h0000_0000, 32'h0000_7D00, 32'h0000_7C04, 32'h0000_7D00, 1'b1);
+        check_depth(7);
+        $display("one-sided branch (needs 1 slot) fits in the last free entry");
+        push(32'h0000_0001, 32'h0000_0000, 32'h0000_7C40, 32'h0000_7D04, 32'h0000_7C80, 1'b1);
+        check_depth(8);
+        check_top(32'h0000_0001, 32'h0000_7C40, 32'h0000_7C80);
+        $display("another one-sided branch overflows and is rejected");
+        $assertoff(0, DUT); // deliberate overflow
+        push(32'h0000_0001, 32'h0000_0000, 32'h0000_7B00, 32'h0000_7C44, 32'h0000_7B40, 1'b0);
+        $asserton(0, DUT);
+        check_depth(8);
+        check_top(32'h0000_0001, 32'h0000_7C40, 32'h0000_7C80);
 
         // 12. A new kernel launch resets the stack to a single entry
         $display("\nKernel launch resets the stack");
@@ -240,6 +258,26 @@ module recon_stack_tb;
         check_top(32'h0000_FFFF, 32'h0000_0000, 32'hFFFF_FFFF);
         check_flags(1'b0, 1'b0);
         check_depth(1);
+
+        // 13. Two-sided branch nested in an entry with the same recon PC replaces that entry
+        //     instead of keeping it as a parent (which would be left with pc == recon and never pop)
+        $display("\nTwo-sided branch with the top's recon PC replaces the top");
+        kernel_launch(32'hFFFF_FFFF, 32'h0000_9000, 32'hFFFF_FFFF);
+        push(32'h0000_FFFF, 32'hFFFF_0000, 32'h0000_9020, 32'h0000_9004, 32'h0000_9040, 1'b1);
+        check_depth(3);
+        check_top(32'h0000_FFFF, 32'h0000_9020, 32'h0000_9040);
+        push(32'h0000_00FF, 32'h0000_FF00, 32'h0000_9030, 32'h0000_9024, 32'h0000_9040, 1'b1);
+        check_depth(4);
+        check_top(32'h0000_00FF, 32'h0000_9030, 32'h0000_9040);
+        set_pc(32'h0000_9040); // taken side reaches the end
+        check_depth(3);
+        check_top(32'h0000_FF00, 32'h0000_9024, 32'h0000_9040);
+        set_pc(32'h0000_9040); // inner not-taken side reaches the end
+        check_depth(2);
+        check_top(32'hFFFF_0000, 32'h0000_9004, 32'h0000_9040);
+        set_pc(32'h0000_9040); // outer else reaches the end
+        check_depth(1);
+        check_top(32'hFFFF_FFFF, 32'h0000_9040, 32'hFFFF_FFFF);
 
         if (errors == 0)
             $display("\nALL TESTS PASSED");

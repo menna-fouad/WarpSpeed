@@ -40,7 +40,9 @@ A SystemVerilog implementation of the microarchitecture of a single **GPU Stream
 
 - `recon_stack` - Maintains a per-warp SIMT stack storing the current PCs, active-thread masks, and reconvergence PCs to handle divergent branches.
     - When pushing branch decisions, the parent entry is preserved while branches are pushed given that they have at least one active thread and do not start at the reconvergence PC.
+    - If the branch reconverges at the same PC as the top entry, the top is replaced instead of kept as a parent, since the entry below already collects those threads at that PC.
     - Popping occurs when the fetch PC reaches the top entry's reconvergence PC.
+    - 8 entries per warp, which allows up to 3 levels of nested if/else with different end points. Overflow hangs the warp, which is flagged in simulation with an assertion.
 
 ### Front end
 
